@@ -29,6 +29,17 @@ The translation recorded at `2026-10-19T12:29:08-03:00` was a one-time exception
 - Reference: commit, issue, or ADR; `Not applicable` if none exists yet.
 ```
 
+## 2026-10-19T15:40:48-03:00 - Carrito Feliz implementation validated
+
+- Owner: OpenCode.
+- Branch: `migration-previous-work`.
+- Summary: migrated the reusable baseline into root components and completed the public catalog, Clerk-authenticated checkout and receipt ownership, 15% CLP tax, signed Clerk deletion webhook, durable asynchronous issuance, responsive Spanish UI, isolated Compose runtime, and operational documentation.
+- Decisions: keep the original migration immutable; map Clerk subjects to internal users; store checkout and issuance jobs atomically; dispatch from a separate PostgreSQL-backed worker; use Vite's runner configuration loader with read-only source mounts; keep live issuance disabled until an ngrok callback is configured.
+- Files: root configuration and documentation, `backend/`, `frontend/`, and `docs/adr/0001-clerk-identity.md` through `docs/adr/0002-durable-issuance.md`.
+- Verification: built both images; upgraded a fresh PostgreSQL volume through both Alembic revisions to `a1f5c8d2e4b7`; seeded six products twice to verify idempotency; confirmed all four Compose services healthy; confirmed public health/catalog/frontend responses and expected `401`, `400`, and `404` boundary responses; ran `make validate` successfully with 21 backend tests, 13 frontend tests, Ruff, ESLint, a TypeScript/Vite production build, and `alembic check` reporting no new operations.
+- Pending: replace local placeholders with valid Clerk values, configure ngrok and the Clerk signing secret, manually verify responsive Clerk sign-in and account switching in a browser, and perform at most one real Pipedream issuance request. The assessment SII callback remains unsigned by explicit scope and the issuer provides no reconciliation contract.
+- Reference: `docs/adr/0001-clerk-identity.md` and `docs/adr/0002-durable-issuance.md`; changes have not been committed yet.
+
 ## 2026-10-19T12:29:08-03:00 - Repository language standardized to English
 
 - Owner: OpenCode.

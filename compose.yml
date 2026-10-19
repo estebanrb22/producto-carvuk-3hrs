@@ -1,0 +1,119 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-product}
+      POSTGRES_USER: ${POSTGRES_USER:-product}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-product}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - app_network
+
+  backend:
+    image: carrito-feliz-backend:dev
+    build:
+      context: ./backend
+      network: host
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-product}:${POSTGRES_PASSWORD:-product}@db:5432/${POSTGRES_DB:-product}
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:?Set CLERK_SECRET_KEY in .env}
+      CLERK_AUTHORIZED_PARTIES: ${CLERK_AUTHORIZED_PARTIES:-http://localhost:5173}
+      CLERK_WEBHOOK_SIGNING_SECRET: ${CLERK_WEBHOOK_SIGNING_SECRET:-}
+      DOCUMENT_ISSUANCE_ENABLED: ${DOCUMENT_ISSUANCE_ENABLED:-false}
+      DOCUMENT_ISSUER_URL: ${DOCUMENT_ISSUER_URL:-https://eoej5sf0r8zkoh2.m.pipedream.net/}
+      DOCUMENT_CALLBACK_URL: ${DOCUMENT_CALLBACK_URL:-}
+      DOCUMENT_ISSUER_TIMEOUT_SECONDS: ${DOCUMENT_ISSUER_TIMEOUT_SECONDS:-10}
+      DOCUMENT_WORKER_POLL_SECONDS: ${DOCUMENT_WORKER_POLL_SECONDS:-2}
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - ./backend/app:/app/app:ro
+      - ./backend/migrations:/app/migrations
+      - ./backend/alembic.ini:/app/alembic.ini:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/ready')",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    init: true
+    networks:
+      - app_network
+
+  worker:
+    image: carrito-feliz-backend:dev
+    command: ["python", "-m", "app.workers.issuance"]
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-product}:${POSTGRES_PASSWORD:-product}@db:5432/${POSTGRES_DB:-product}
+      DOCUMENT_ISSUANCE_ENABLED: ${DOCUMENT_ISSUANCE_ENABLED:-false}
+      DOCUMENT_ISSUER_URL: ${DOCUMENT_ISSUER_URL:-https://eoej5sf0r8zkoh2.m.pipedream.net/}
+      DOCUMENT_CALLBACK_URL: ${DOCUMENT_CALLBACK_URL:-}
+      DOCUMENT_ISSUER_TIMEOUT_SECONDS: ${DOCUMENT_ISSUER_TIMEOUT_SECONDS:-10}
+      DOCUMENT_WORKER_POLL_SECONDS: ${DOCUMENT_WORKER_POLL_SECONDS:-2}
+    volumes:
+      - ./backend/app:/app/app:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    init: true
+    networks:
+      - app_network
+
+  frontend:
+    image: carrito-feliz-frontend:dev
+    build:
+      context: ./frontend
+      network: host
+    environment:
+      VITE_CLERK_PUBLISHABLE_KEY: ${VITE_CLERK_PUBLISHABLE_KEY:?Set VITE_CLERK_PUBLISHABLE_KEY in .env}
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
+    volumes:
+      - ./frontend/src:/app/src:ro
+      - ./frontend/index.html:/app/index.html:ro
+      - ./frontend/vite.config.ts:/app/vite.config.ts:ro
+      - ./frontend/tsconfig.json:/app/tsconfig.json:ro
+      - ./frontend/eslint.config.js:/app/eslint.config.js:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:5173/src/main.tsx').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    init: true
+    networks:
+      - app_network
+
+volumes:
+  postgres_data:
+
+networks:
+  app_network:
+    driver: bridge

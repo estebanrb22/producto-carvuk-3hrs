@@ -36,13 +36,13 @@ Replace pending fields as soon as the selected stack provides real commands. Do 
 
 | Action | Command |
 | --- | --- |
-| Prepare dependencies | `[To be defined]` |
-| Start the development environment | `[To be defined]` |
-| Build the project | `[To be defined]` |
-| Run tests | `[To be defined]` |
-| Run lint | `[To be defined]` |
-| Check formatting | `[To be defined]` |
-| Run complete validation | `[To be defined]` |
+| Prepare dependencies | `docker compose build` |
+| Start the development environment | `docker compose up -d --wait` |
+| Build the project | `docker compose build` |
+| Run tests | `make test` |
+| Run lint | `make lint` |
+| Check formatting | Not configured. |
+| Run complete validation | `make validate` |
 
 ## Sources of Truth
 
@@ -60,15 +60,16 @@ If two current sources conflict, stop the affected decision, describe the confli
 
 ## Component Boundaries
 
-The concrete components remain `[To be defined]` until the architecture is selected.
-
-When frontend, backend, database, or other components exist, complete this section with:
-
-- The responsibility and ownership of each component.
-- Input and output contracts.
-- Allowed and prohibited dependencies.
-- Data ownership and flow.
-- Error handling at boundaries.
+- The React frontend owns presentation and transient cart state. It consumes
+  HTTP contracts and Clerk browser sessions, and never accesses PostgreSQL.
+- The FastAPI backend owns HTTP validation, Clerk token verification, commerce
+  rules, ownership checks, and database transactions.
+- The worker owns outbound document-issuer requests. It claims durable jobs
+  from PostgreSQL and does not serve browser traffic.
+- PostgreSQL owns products, internal users, immutable receipt history, and
+  issuance state. Only backend processes access it.
+- Clerk owns personal identities and sessions. The external issuer owns SII
+  result generation and hosted PDF documents.
 
 Base rules:
 
@@ -83,16 +84,21 @@ Base rules:
 
 - Place each responsibility in the component that owns it.
 - Avoid directories, layers, and abstractions without a concrete use.
-- Keep tests close to the code or in the conventional location for the selected stack: `[To be defined]`.
+- Keep backend tests under `backend/tests/` and frontend tests beside the code
+  as `*.test.ts` or `*.test.tsx`.
 
 ### Code
 
-- File conventions: `[To be defined according to the language]`.
-- Class and type conventions: `[To be defined according to the language]`.
-- Function and variable conventions: `[To be defined according to the language]`.
-- UI component conventions: `[To be defined if applicable]`.
-- Test conventions: `[To be defined according to the tools]`.
-- Migration conventions: `[To be defined if applicable]`.
+- Use `snake_case` Python modules and `camelCase` TypeScript modules, preserving
+  established framework filenames.
+- Use `PascalCase` for Python classes, TypeScript types, and React components.
+- Use `snake_case` for Python functions and variables; use `camelCase` for
+  TypeScript functions and variables.
+- Keep one route-level React component per view and extract components only for
+  concrete reuse or presentation boundaries.
+- Name Pytest functions `test_*` and Vitest files `*.test.ts` or `*.test.tsx`.
+- Treat applied Alembic revisions as immutable and add one descriptive revision
+  for each schema change.
 
 ### Git
 

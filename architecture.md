@@ -2,87 +2,205 @@
 
 ## Purpose
 
-This document is the source of truth for the current architecture, technologies, repository structure, and technical decisions. It must describe the actual state and distinguish it from proposals or pending work.
+This document is the source of truth for the selected architecture,
+technologies, boundaries, contracts, persistence, and execution model.
 
-## Current Status
+## Status
 
-The repository contains only initial documentation. No application components, dependencies, contracts, persistence, build automation, or infrastructure have been defined.
+The reusable application baseline has been migrated from the quarantined
+`previous-work/` directory into root `backend/` and `frontend/` components.
+Authentication, corrected commerce rules, and asynchronous issuance implement
+the architecture below. Generated artifacts and the old Compose project are
+intentionally excluded.
 
-## Current Structure
+## Runtime Topology
+
+```text
+Browser
+  |
+  | http://localhost:5173
+  v
+frontend (React + Vite + ClerkProvider)
+  |
+  | public catalog or Clerk bearer token
+  v
+backend (FastAPI + Clerk verification + SQLAlchemy)
+  |                         ^
+  |                         | POST /webhooks/clerk (Svix signed)
+  |                         | POST /webhooks/sii (assessment callback)
+  v                         |
+db (PostgreSQL)       Clerk / external issuer
+  ^                         ^
+  |                         |
+  `-- worker (same backend image) -- POST issuance request
+```
+
+The database remains private. Frontend and backend development ports bind to
+localhost. A temporary ngrok tunnel exposes the backend webhook routes when
+performing live integration checks.
+
+The local classic Docker builder requires host networking while locked
+dependencies are downloaded. This exception applies only to image build steps;
+runtime services remain on the private Compose network.
+
+Frontend source and configuration are mounted read-only in development. Vite
+uses its runner configuration loader so it does not generate temporary modules
+beside the mounted configuration file.
+
+## Repository Structure
 
 ```text
 .
-|-- .opencode/                 Local OpenCode configuration and extensions
-|   `-- skills/                Specialized skills for project agents
-|       `-- README.md          Skill creation and maintenance conventions
-|-- AGENTS.md                  Mandatory operating instructions for agents
-|-- README.md                  Entry point for preparing and using the project
-|-- architecture.md            Current architecture and technical decisions
-|-- context.md                 Purpose, scope, and expected behavior
-`-- memorize.md                Curated, append-only project memory
+|-- .opencode/               Local OpenCode skills
+|-- backend/
+|   |-- app/
+|   |   |-- api/             HTTP routes and dependencies
+|   |   |-- clients/         External issuer transport
+|   |   |-- core/            Settings and constants
+|   |   |-- models/          SQLAlchemy persistence
+|   |   |-- schemas/         Public request/response contracts
+|   |   |-- services/        Commerce, identity, and issuance use cases
+|   |   `-- workers/         Durable issuance dispatcher
+|   |-- migrations/          Alembic schema history
+|   `-- tests/               Backend tests
+|-- frontend/
+|   |-- src/
+|   |   |-- auth/            Clerk gates and auth views
+|   |   |-- components/      Reusable presentation
+|   |   |-- reducers/        Redux state and thunks
+|   |   |-- services/        Public and authenticated API clients
+|   |   |-- types/           Frontend API/domain contracts
+|   |   `-- views/           Route-level views
+|   `-- package.json
+|-- docs/adr/                 Lasting architecture decisions
+|-- compose.yml               Isolated local runtime
+|-- Makefile                  Operational commands
+|-- .env.example              Non-secret configuration contract
+|-- context.md                Product source of truth
+|-- architecture.md           Technical source of truth
+`-- memorize.md               Curated project memory
 ```
 
-Keep this tree aligned with the repository and expand it in the same format when relevant components, files, or directories are added.
-
-## Target Structure
-
-`[To be defined after receiving the assessment brief and selecting the required components and technologies.]`
-
-The structure must represent actual system boundaries. Do not create empty directories or layers without a concrete responsibility.
+`previous-work/` remains an ignored local reference and is not part of the
+deliverable.
 
 ## Technologies
 
-| Area | Technology | Status | Rationale |
-| --- | --- | --- | --- |
-| Version control | Git | Confirmed | The repository is already versioned. |
-| Documentation | Markdown and ASCII diagrams | Confirmed | They keep text and structures readable alongside the code. |
-| Development assistance | OpenCode | Confirmed | The repository provides instructions and local skills for agents. |
-| Application | To be defined | To be defined | Depends on the assessment brief. |
-| Persistence | To be defined | To be defined | Depends on data requirements. |
-| Execution and deployment | To be defined | To be defined | Depends on the required environment. |
-| Testing and quality | To be defined | To be defined | Depends on the selected stack. |
+| Area | Technology | Rationale |
+| --- | --- | --- |
+| Frontend | React, TypeScript, Vite | Typed SPA with fast local development. |
+| Navigation | React Router | Shareable catalog, auth, history, and detail URLs. |
+| Shared state | Redux Toolkit | Cart and backend-derived request state. |
+| Authentication UI | Clerk React SDK | Personal account sessions and embedded auth views. |
+| Backend | FastAPI and Pydantic | Typed HTTP contracts and dependency injection. |
+| Authentication backend | Clerk Python backend SDK | Session-token verification and subject extraction. |
+| Persistence | PostgreSQL and SQLAlchemy 2 | Relational ownership, constraints, and durable jobs. |
+| Schema evolution | Alembic | Ordered, reviewable migrations. |
+| Issuer transport | HTTPX | Explicit timeouts and testable outbound requests. |
+| Containers | Docker Compose | Reproducible frontend, API, worker, and database runtime. |
+| Backend quality | Pytest and Ruff | Automated behavior and static checks. |
+| Frontend quality | Vitest, Testing Library, ESLint, TypeScript | UI behavior and build correctness. |
 
-React, FastAPI, PostgreSQL, and Docker were used in a previous assessment, but they have not been selected for this project and must not be assumed as requirements.
+## Boundaries
 
-## Components and Flow
+### Frontend
 
-`[To be defined: add an ASCII diagram when components are confirmed and describe their communication, protocols, and data ownership.]`
+- `ClerkProvider` owns browser authentication context.
+- The catalog service is public and never requests a token.
+- Authenticated services obtain a current token immediately before each call.
+- Tokens are never stored in Redux, local storage, logs, or API payloads.
+- Views dispatch thunks and render state; services are the only HTTP boundary.
+- Signing out or switching accounts clears all customer-owned frontend state.
 
-## Architectural Boundaries
+### Backend
 
-`[To be defined: establish responsibilities and permitted dependencies once the components are known.]`
+- Routes own HTTP parsing, status codes, and dependencies.
+- `get_current_user` verifies Clerk and resolves the local user.
+- Receipt services receive the resolved internal user ID, never a browser-owned
+  identity value.
+- Services own transactions and commerce decisions.
+- Models and migrations own database constraints and cascades.
+- The SII webhook is deliberately separate from Clerk authentication.
 
-As a general rule, no component may access another component's internal details or owned data without an explicit contract.
+### External Issuance
 
-## Build, Execution, and Deployment
+- Checkout stores a receipt and issuance job atomically.
+- No external network request runs inside the checkout transaction.
+- A separate worker claims queued jobs and performs one outbound attempt.
+- A `2xx` marks dispatch as submitted but leaves public status pending.
+- The callback alone supplies issued status, SII code, and PDF URL.
+- The backend validates but never fetches the PDF URL.
 
-`[To be defined: document tools, commands, configuration, and deployment flow once selected.]`
+## Data Model
 
-The goal is to provide a reproducible path from a clean clone to a validated, running application.
+```text
+User 1 ---- * Receipt 1 ---- * ReceiptLine * ---- 1 Product
+                     |
+                     `---- 1 ReceiptIssuance
+```
+
+- `User.clerk_user_id` is unique and stores no local credential.
+- Deleting a user cascades through all owned receipt data by explicit product
+  requirement.
+- Product names and prices are snapshotted into receipt lines.
+- Receipt tax fields preserve the exact rule applied at checkout.
+- `ReceiptIssuance` is both the public issuance state and durable dispatch job.
+
+## HTTP Contracts
+
+Public routes:
+
+- `GET /api/health`
+- `GET /api/ready`
+- `GET /api/products`
+- `POST /webhooks/clerk` with Svix verification
+- `POST /webhooks/sii` with strict assessment payload validation
+
+Authenticated routes:
+
+- `POST /api/receipts`
+- `GET /api/receipts`
+- `GET /api/receipts/{receipt_id}`
+
+Receipt ownership is absent from public request and response bodies. Another
+user's receipt is indistinguishable from a missing receipt.
+
+## Configuration
+
+Frontend receives only `VITE_CLERK_PUBLISHABLE_KEY`. Backend receives database,
+Clerk secret, Clerk authorized parties, Clerk webhook signing secret, issuer
+URL, callback URL, and worker timing configuration. Missing required runtime
+secrets fail at their integration boundary without leaking values.
+
+`.env` files are ignored and excluded from Docker build contexts. Example
+secrets contain placeholders. The non-secret assessment issuer URL is included,
+but outbound issuance is disabled by default.
+
+## Database Evolution
+
+The imported commerce migration is immutable because it was copied from the old
+checkout. New behavior is introduced by later migrations. Development uses a
+new isolated volume and upgrades an empty database through the complete
+revision chain. Migrating populated legacy users is intentionally unsupported:
+there is no trustworthy mapping from local password identities to Clerk, and
+the old database is explicitly outside this deliverable.
+
+Only one Alembic head is permitted. Migration behavior and PostgreSQL-specific
+constraints are verified against PostgreSQL, not inferred from SQLite tests.
 
 ## Architecture Decisions
 
-| ID | Decision | Status | Rationale | Consequences |
-| --- | --- | --- | --- | --- |
-| AD-001 | Separate product context, technical architecture, project memory, and agent instructions. | Accepted | Prevents sources of truth with different responsibilities from being mixed. | Each change must update the corresponding document. |
-| AD-002 | Store local skills under `.opencode/skills/`. | Accepted | OpenCode discovers this path automatically. | Each skill requires its own directory and `SKILL.md`. |
-| AD-003 | Select the application stack. | To be defined | The product brief is not available yet. | Implementation must not begin from an assumed technology choice. |
-| AD-004 | Represent structures and components with ASCII diagrams. | Accepted | Keeps diagrams readable in any text viewer without additional rendering. | Diagrams must include brief descriptions and remain aligned with the repository. |
-| AD-005 | Use English as the default repository language. | Accepted | Keeps documentation, code, and collaboration consistent. | Other languages require an explicit user exception. |
-
-Significant decisions that require preserving alternatives and detailed reasoning will be recorded as Architecture Decision Records under `docs/adr/`. Do not create empty ADRs.
-
-Allowed decision statuses are `Proposed`, `Accepted`, `Superseded`, `Rejected`, and `To be defined`.
-
-## Branching Strategy
-
-- `main`: stable deliverables.
-- `develop`: integration of development work.
-- Short-lived, purpose-specific branches created from `develop`.
-- Planned prefixes: `feature/`, `fix/`, `hotfix/`, `refactor/`, `docs/`, `test/`, and `chore/`.
-
-This flow may be adjusted if the assessment delivery conditions require a different approach.
+| ID | Decision | Status | Reference |
+| --- | --- | --- | --- |
+| AD-001 | Separate context, architecture, memory, and agent instructions. | Accepted | Existing repository decision. |
+| AD-002 | Store local skills under `.opencode/skills/`. | Accepted | Existing repository decision. |
+| AD-003 | Use React, FastAPI, PostgreSQL, and Docker Compose. | Accepted | Assessment baseline and requirements. |
+| AD-004 | Represent structures and flows with ASCII diagrams. | Accepted | Existing repository decision. |
+| AD-005 | Keep repository content in English and customer UI in explicitly requested Spanish. | Accepted | Repository convention and product requirement. |
+| AD-006 | Map Clerk subjects to internal users and authorize receipts by resolved ownership. | Accepted | `docs/adr/0001-clerk-identity.md`. |
+| AD-007 | Use a PostgreSQL-backed issuance job processed outside checkout. | Accepted | `docs/adr/0002-durable-issuance.md`. |
 
 ## Update Criteria
 
-Update this document when technologies, structure, boundaries, contracts, persistence, infrastructure, or technical decisions change. If a decision has relevant alternatives or lasting consequences, also create an ADR and link it from this document.
+Update this document when technologies, component boundaries, API contracts,
+persistence, infrastructure, or lasting technical decisions change.
